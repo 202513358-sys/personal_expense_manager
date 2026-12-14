@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { SubmitEvent } from 'react'
 import { FirebaseError } from 'firebase/app'
 import {
   addDoc,
@@ -13,6 +13,7 @@ import {
   updateDoc,
 } from 'firebase/firestore'
 import { db } from './firebase'
+import MonthlySummary from './MonthlySummary'
 
 type Transaction = {
   id: string
@@ -37,13 +38,14 @@ function localToday() {
 
 function firestoreMessage(error: unknown, fallback: string) {
   if (error instanceof FirebaseError && error.code === 'permission-denied') {
-    return '거래 접근 권한이 없습니다. 로그인 상태와 Firestore 규칙 게시 여부를 확인해 주세요.'
+    return '거래 접근 권한이 없습니다. 로그인 상태와 Firestore 규칙을 확인해 주세요.'
   }
   return fallback
 }
 
 export default function TransactionPanel({ uid }: { uid: string }) {
   const [transactions, setTransactions] = useState<Transaction[]>([])
+  const [month, setMonth] = useState(() => localToday().slice(0, 7))
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [loadError, setLoadError] = useState('')
@@ -51,6 +53,8 @@ export default function TransactionPanel({ uid }: { uid: string }) {
   const [notice, setNotice] = useState('')
   const [editing, setEditing] = useState<Transaction | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+
+  const transactionBusy = saving || deletingId !== null
 
   useEffect(() => {
     const transactionsRef = collection(db, 'users', uid, 'transactions')
@@ -77,9 +81,9 @@ export default function TransactionPanel({ uid }: { uid: string }) {
     )
   }, [uid])
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (saving) return
+    if (transactionBusy) return
 
     const form = event.currentTarget
     const values = new FormData(form)
@@ -104,7 +108,6 @@ export default function TransactionPanel({ uid }: { uid: string }) {
     }
 
     setSaving(true)
-      
     try {
       const fields = {
         type,
@@ -127,6 +130,8 @@ export default function TransactionPanel({ uid }: { uid: string }) {
         form.reset()
         setNotice('거래를 저장했습니다.')
       }
+
+      setMonth(date.slice(0, 7))
     } catch (error) {
       setSaveError(
         firestoreMessage(error, '거래를 저장하지 못했습니다. 연결을 확인하고 다시 시도해 주세요.'),
@@ -137,7 +142,7 @@ export default function TransactionPanel({ uid }: { uid: string }) {
   }
 
   async function handleDelete(transaction: Transaction) {
-    if (saving || deletingId !== null) return
+    if (transactionBusy) return
 
     const confirmed = window.confirm(
       `${transaction.date} · ${transaction.category} · ${won.format(transaction.amount)} 거래를 삭제할까요?`,
@@ -161,18 +166,60 @@ export default function TransactionPanel({ uid }: { uid: string }) {
     }
   }
 
+  const monthlyTransactions = transactions.filter(
+    (transaction) => transaction.date.slice(0, 7) === month,
+  )
+
+  const totals = monthlyTransactions.reduce(
+    (sum, transaction) => {
+      sum[transaction.type] += transaction.amount
+      return sum
+    },
+    { income: 0, expense: 0 },
+  )
+
+  const today = localToday()
+  const defaultDate = today.slice(0, 7) === month ? today : `${month}-01`
+
   return (
     <>
-      <section aria-labelledby="transaction-form-title">
-        <h2 id="transaction-form-title">거래 등록</h2>
+      <p>
+        <label htmlFor="transaction-month">조회할 월</label>{' '}
+        <input
+          id="transaction-month"
+          type="month"
+          value={month}
+          disabled={transactionBusy}
+          onChange={(event) => {
+            const nextMonth = event.target.value
+            if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(nextMonth)) return
+            setEditing(null)
+            setSaveError('')
+            setNotice('')
+            setMonth(nextMonth)
+          }}
+        />
+      </p>
 
-        <form onSubmit={handleSubmit}>
-          <fieldset disabled={saving}>
+      <MonthlySummary
+        key={`${uid}:${month}`}
+        uid={uid}
+        month={month}
+        income={totals.income}
+        expense={totals.expense}
+        totalsReady={!loading && !loadError}
+      />
+
+      <section aria-labelledby="transaction-form-title">
+        <h2 id="transaction-form-title">{editing ? '거래 수정' : '거래 등록'}</h2>
+
+        <form key={editing ? `edit:${editing.id}` : `new:${month}`} onSubmit={handleSubmit}>
+          <fieldset disabled={transactionBusy}>
             <legend>거래 정보</legend>
 
             <p>
               <label htmlFor="transaction-type">거래 유형</label><br />
-              <select id="transaction-type" name="type" defaultValue="expense">
+              <select id="transaction-type" name="type" defaultValue={editing?.type ?? 'expense'}>
                 <option value="expense">지출</option>
                 <option value="income">수입</option>
               </select>
@@ -180,37 +227,62 @@ export default function TransactionPanel({ uid }: { uid: string }) {
 
             <p>
               <label htmlFor="transaction-amount">금액(원)</label><br />
-              <input id="transaction-amount" name="amount"
-                inputMode="numeric" placeholder="예: 4500" required />
+              <input
+                id="transaction-amount"
+                name="amount"
+                inputMode="numeric"
+                placeholder="예: 4500"
+                defaultValue={editing?.amount ?? ''}
+                required
+              />
             </p>
 
             <p>
               <label htmlFor="transaction-date">날짜</label><br />
-              <input id="transaction-date" name="date" type="date"
-                defaultValue={localToday()} required />
+              <input
+                id="transaction-date"
+                name="date"
+                type="date"
+                defaultValue={editing?.date ?? defaultDate}
+                required
+              />
             </p>
 
             <p>
               <label htmlFor="transaction-category">카테고리</label><br />
-              <input id="transaction-category" name="category"
-                placeholder="예: 식비" maxLength={30} required />
+              <input
+                id="transaction-category"
+                name="category"
+                placeholder="예: 식비"
+                maxLength={30}
+                defaultValue={editing?.category ?? ''}
+                required
+              />
             </p>
 
             <p>
               <label htmlFor="transaction-memo">메모(선택)</label><br />
-              <input id="transaction-memo" name="memo"
-                placeholder="예: 카페" maxLength={100} />
+              <input
+                id="transaction-memo"
+                name="memo"
+                placeholder="예: 카페"
+                maxLength={100}
+                defaultValue={editing?.memo ?? ''}
+              />
             </p>
 
             <button type="submit">
               {saving ? '저장 중…' : editing ? '수정 저장' : '거래 저장'}
-            </button>
+            </button>{' '}
             {editing && (
-              <button type="button" onClick={() => {
-                setEditing(null)
-                setSaveError('')
-                setNotice('')
-              }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditing(null)
+                  setSaveError('')
+                  setNotice('')
+                }}
+              >
                 수정 취소
               </button>
             )}
@@ -222,32 +294,34 @@ export default function TransactionPanel({ uid }: { uid: string }) {
       </section>
 
       <section aria-labelledby="transaction-list-title">
-        <h2 id="transaction-list-title">거래 내역</h2>
+        <h2 id="transaction-list-title">거래 내역 · {month}</h2>
         {loading ? (
           <p role="status">거래를 불러오는 중입니다.</p>
         ) : loadError ? (
           <p role="alert">{loadError}</p>
-        ) : transactions.length === 0 ? (
-          <p>아직 등록한 거래가 없습니다.</p>
+        ) : monthlyTransactions.length === 0 ? (
+          <p>선택한 달에 등록한 거래가 없습니다.</p>
         ) : (
           <ul>
-            {transactions.map((transaction) => (
+            {monthlyTransactions.map((transaction) => (
               <li key={transaction.id}>
                 {transaction.date} · {transaction.type === 'income' ? '수입' : '지출'}
                 {' · '}{transaction.category}{' · '}{won.format(transaction.amount)}
-                {transaction.memo && ` · ${transaction.memo}`}
-                {' '}
-                <button type="button" disabled={saving} onClick={() => {
-                  setEditing(transaction)
-                  setSaveError('')
-                  setNotice('')
-                }}>
-                  수정
-                </button>
-                {' '}
+                {transaction.memo && ` · ${transaction.memo}`}{' '}
                 <button
                   type="button"
-                  disabled={saving || deletingId !== null}
+                  disabled={transactionBusy}
+                  onClick={() => {
+                    setEditing(transaction)
+                    setSaveError('')
+                    setNotice('')
+                  }}
+                >
+                  수정
+                </button>{' '}
+                <button
+                  type="button"
+                  disabled={transactionBusy}
                   onClick={() => void handleDelete(transaction)}
                 >
                   {deletingId === transaction.id ? '삭제 중…' : '삭제'}
