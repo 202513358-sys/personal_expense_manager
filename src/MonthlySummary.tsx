@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { SubmitEvent } from 'react'
 import { FirebaseError } from 'firebase/app'
-import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore'
-import { db } from './firebase'
+import { budgetRepository, isInvalidBudgetDocument } from './budgetRepository'
 
 const won = new Intl.NumberFormat('ko-KR', {
   style: 'currency',
@@ -15,6 +14,10 @@ type Props = {
   income: number
   expense: number
   totalsReady: boolean
+}
+
+function isPermissionDenied(error: unknown) {
+  return error instanceof FirebaseError && error.code === 'permission-denied'
 }
 
 export default function MonthlySummary({
@@ -33,34 +36,25 @@ export default function MonthlySummary({
   const [notice, setNotice] = useState('')
 
   useEffect(() => {
-    return onSnapshot(
-      doc(db, 'users', uid, 'budgets', month),
-      (snapshot) => {
-        if (!snapshot.exists()) {
-          setBudget(null)
-          setLoadError('')
-        } else {
-          const amount = snapshot.data().amount
-          if (
-            typeof amount === 'number' &&
-            Number.isSafeInteger(amount) &&
-            amount >= 0
-          ) {
-            setBudget(amount)
-            setLoadError('')
-          } else {
-            setBudget(null)
-            setLoadError('저장된 예산 금액을 읽을 수 없습니다.')
-          }
-        }
+    return budgetRepository.subscribe(
+      uid,
+      month,
+      (savedBudget) => {
+        setBudget(savedBudget?.amount ?? null)
+        setLoadError('')
         setLoading(false)
       },
       (error) => {
-        setLoadError(
-          error.code === 'permission-denied'
-            ? '예산 접근 권한이 없습니다. Firestore 규칙을 확인해 주세요.'
-            : '예산을 불러오지 못했습니다. 새로고침해 주세요.',
-        )
+        setBudget(null)
+
+        if (isInvalidBudgetDocument(error)) {
+          setLoadError('저장된 예산 금액을 읽을 수 없습니다.')
+        } else if (isPermissionDenied(error)) {
+          setLoadError('예산 접근 권한이 없습니다. Firestore 규칙을 확인해 주세요.')
+        } else {
+          setLoadError('예산을 불러오지 못했습니다. 새로고침해 주세요.')
+        }
+
         setLoading(false)
       },
     )
@@ -73,7 +67,8 @@ export default function MonthlySummary({
     setNotice('')
     setSaveError('')
 
-    const raw = String(new FormData(event.currentTarget).get('budget') ?? '').trim()
+    const values = new FormData(event.currentTarget)
+    const raw = String(values.get('budget') ?? '').trim()
     const amount = Number(raw)
 
     if (!/^[0-9]+$/.test(raw) || !Number.isSafeInteger(amount) || amount < 0) {
@@ -82,18 +77,15 @@ export default function MonthlySummary({
     }
 
     setSaving(true)
+
     try {
-      await setDoc(
-        doc(db, 'users', uid, 'budgets', month),
-        { amount, updatedAt: serverTimestamp() },
-        { merge: true },
-      )
+      await budgetRepository.save(uid, month, { amount })
       setBudget(amount)
       setDraft(null)
       setNotice('월 예산을 저장했습니다.')
     } catch (error) {
       setSaveError(
-        error instanceof FirebaseError && error.code === 'permission-denied'
+        isPermissionDenied(error)
           ? '예산을 저장할 권한이 없습니다. Firestore 규칙을 확인해 주세요.'
           : '예산을 저장하지 못했습니다. 다시 시도해 주세요.',
       )
@@ -103,6 +95,8 @@ export default function MonthlySummary({
   }
 
   const remaining = budget === null ? null : budget - expense
+  const budgetUnavailable = loading || Boolean(loadError)
+  const budgetFormDisabled = budgetUnavailable || saving
 
   return (
     <section aria-labelledby="monthly-summary-title">
@@ -116,10 +110,12 @@ export default function MonthlySummary({
         <dt>잔액</dt>
         <dd>{totalsReady ? won.format(income - expense) : '—'}</dd>
         <dt>월 예산</dt>
-        <dd>{loading || loadError ? '—' : budget === null ? '미설정' : won.format(budget)}</dd>
+        <dd>
+          {budgetUnavailable ? '—' : budget === null ? '미설정' : won.format(budget)}
+        </dd>
         <dt>남은 예산</dt>
         <dd>
-          {!totalsReady || loading || loadError
+          {!totalsReady || budgetUnavailable
             ? '—'
             : remaining === null
               ? '예산 미설정'
@@ -142,10 +138,10 @@ export default function MonthlySummary({
             setNotice('')
             setSaveError('')
           }}
-          disabled={loading || saving || Boolean(loadError)}
+          disabled={budgetFormDisabled}
           required
         />{' '}
-        <button type="submit" disabled={loading || saving || Boolean(loadError)}>
+        <button type="submit" disabled={budgetFormDisabled}>
           {saving ? '저장 중…' : '예산 저장'}
         </button>
       </form>
