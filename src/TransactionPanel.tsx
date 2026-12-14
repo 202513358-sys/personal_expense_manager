@@ -4,6 +4,7 @@ import { FirebaseError } from 'firebase/app'
 import {
   addDoc,
   collection,
+  deleteDoc,
   doc,
   onSnapshot,
   orderBy,
@@ -49,6 +50,7 @@ export default function TransactionPanel({ uid }: { uid: string }) {
   const [saveError, setSaveError] = useState('')
   const [notice, setNotice] = useState('')
   const [editing, setEditing] = useState<Transaction | null>(null)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
 
   useEffect(() => {
     const transactionsRef = collection(db, 'users', uid, 'transactions')
@@ -134,6 +136,31 @@ export default function TransactionPanel({ uid }: { uid: string }) {
     }
   }
 
+  async function handleDelete(transaction: Transaction) {
+    if (saving || deletingId !== null) return
+
+    const confirmed = window.confirm(
+      `${transaction.date} · ${transaction.category} · ${won.format(transaction.amount)} 거래를 삭제할까요?`,
+    )
+    if (!confirmed) return
+
+    setNotice('')
+    setSaveError('')
+    setDeletingId(transaction.id)
+
+    try {
+      await deleteDoc(doc(db, 'users', uid, 'transactions', transaction.id))
+      if (editing?.id === transaction.id) setEditing(null)
+      setNotice('거래를 삭제했습니다.')
+    } catch (error) {
+      setSaveError(
+        firestoreMessage(error, '거래를 삭제하지 못했습니다. 다시 시도해 주세요.'),
+      )
+    } finally {
+      setDeletingId(null)
+    }
+  }
+
   return (
     <>
       <section aria-labelledby="transaction-form-title">
@@ -216,6 +243,14 @@ export default function TransactionPanel({ uid }: { uid: string }) {
                   setNotice('')
                 }}>
                   수정
+                </button>
+                {' '}
+                <button
+                  type="button"
+                  disabled={saving || deletingId !== null}
+                  onClick={() => void handleDelete(transaction)}
+                >
+                  {deletingId === transaction.id ? '삭제 중…' : '삭제'}
                 </button>
               </li>
             ))}
