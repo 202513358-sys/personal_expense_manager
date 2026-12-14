@@ -4,10 +4,12 @@ import { FirebaseError } from 'firebase/app'
 import {
   addDoc,
   collection,
+  doc,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
+  updateDoc,
 } from 'firebase/firestore'
 import { db } from './firebase'
 
@@ -46,6 +48,7 @@ export default function TransactionPanel({ uid }: { uid: string }) {
   const [loadError, setLoadError] = useState('')
   const [saveError, setSaveError] = useState('')
   const [notice, setNotice] = useState('')
+  const [editing, setEditing] = useState<Transaction | null>(null)
 
   useEffect(() => {
     const transactionsRef = collection(db, 'users', uid, 'transactions')
@@ -99,18 +102,29 @@ export default function TransactionPanel({ uid }: { uid: string }) {
     }
 
     setSaving(true)
+      
     try {
-      await addDoc(collection(db, 'users', uid, 'transactions'), {
+      const fields = {
         type,
         amount,
         date,
         category,
         memo,
-        createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      })
-      form.reset()
-      setNotice('거래를 저장했습니다.')
+      }
+
+      if (editing) {
+        await updateDoc(doc(db, 'users', uid, 'transactions', editing.id), fields)
+        setEditing(null)
+        setNotice('거래를 수정했습니다.')
+      } else {
+        await addDoc(collection(db, 'users', uid, 'transactions'), {
+          ...fields,
+          createdAt: serverTimestamp(),
+        })
+        form.reset()
+        setNotice('거래를 저장했습니다.')
+      }
     } catch (error) {
       setSaveError(
         firestoreMessage(error, '거래를 저장하지 못했습니다. 연결을 확인하고 다시 시도해 주세요.'),
@@ -161,7 +175,18 @@ export default function TransactionPanel({ uid }: { uid: string }) {
                 placeholder="예: 카페" maxLength={100} />
             </p>
 
-            <button type="submit">{saving ? '저장 중…' : '거래 저장'}</button>
+            <button type="submit">
+              {saving ? '저장 중…' : editing ? '수정 저장' : '거래 저장'}
+            </button>
+            {editing && (
+              <button type="button" onClick={() => {
+                setEditing(null)
+                setSaveError('')
+                setNotice('')
+              }}>
+                수정 취소
+              </button>
+            )}
           </fieldset>
         </form>
 
@@ -184,6 +209,14 @@ export default function TransactionPanel({ uid }: { uid: string }) {
                 {transaction.date} · {transaction.type === 'income' ? '수입' : '지출'}
                 {' · '}{transaction.category}{' · '}{won.format(transaction.amount)}
                 {transaction.memo && ` · ${transaction.memo}`}
+                {' '}
+                <button type="button" disabled={saving} onClick={() => {
+                  setEditing(transaction)
+                  setSaveError('')
+                  setNotice('')
+                }}>
+                  수정
+                </button>
               </li>
             ))}
           </ul>
