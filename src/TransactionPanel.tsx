@@ -1,28 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { SubmitEvent } from 'react'
 import { FirebaseError } from 'firebase/app'
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  updateDoc,
-} from 'firebase/firestore'
-import { db } from './firebase'
 import MonthlySummary from './MonthlySummary'
-
-type Transaction = {
-  id: string
-  type: 'income' | 'expense'
-  amount: number
-  date: string
-  category: string
-  memo: string
-}
+import { createTransactionWorkflow, transactionInMonth } from './transactionWorkflow'
+import type { Transaction } from './transactionWorkflow'
 
 const won = new Intl.NumberFormat('ko-KR', {
   style: 'currency',
@@ -44,6 +25,7 @@ function firestoreMessage(error: unknown, fallback: string) {
 }
 
 export default function TransactionPanel({ uid }: { uid: string }) {
+  const [workflow] = useState(() => createTransactionWorkflow())
   const [transactions, setTransactions] = useState<Transaction[]>([])
   const [month, setMonth] = useState(() => localToday().slice(0, 7))
   const [loading, setLoading] = useState(true)
@@ -57,18 +39,19 @@ export default function TransactionPanel({ uid }: { uid: string }) {
   const transactionBusy = saving || deletingId !== null
 
   useEffect(() => {
-    const transactionsRef = collection(db, 'users', uid, 'transactions')
-    const transactionsQuery = query(transactionsRef, orderBy('date', 'desc'))
+    return workflow.onCompleted((command) => {
+      const messages = {
+        create: '거래를 저장했습니다.',
+        update: '거래를 수정했습니다.',
+        remove: '거래를 삭제했습니다.',
+      }
+      setNotice(messages[command.kind])
+    })
+  }, [workflow])
 
-    return onSnapshot(
-      transactionsQuery,
-      (snapshot) => {
-        setTransactions(
-          snapshot.docs.map((document) => {
-            const data = document.data() as Omit<Transaction, 'id'>
-            return { ...data, id: document.id }
-          }),
-        )
+  useEffect(() => {
+    return workflow.subscribe(uid, (items) => {
+        setTransactions(items)
         setLoadError('')
         setLoading(false)
       },
@@ -79,7 +62,7 @@ export default function TransactionPanel({ uid }: { uid: string }) {
         setLoading(false)
       },
     )
-  }, [uid])
+  }, [uid, workflow])
 
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -109,26 +92,14 @@ export default function TransactionPanel({ uid }: { uid: string }) {
 
     setSaving(true)
     try {
-      const fields = {
-        type,
-        amount,
-        date,
-        category,
-        memo,
-        updatedAt: serverTimestamp(),
-      }
+      const fields = { type, amount, date, category, memo } as const
 
       if (editing) {
-        await updateDoc(doc(db, 'users', uid, 'transactions', editing.id), fields)
+        await workflow.execute(uid, { kind: 'update', id: editing.id, fields })
         setEditing(null)
-        setNotice('거래를 수정했습니다.')
       } else {
-        await addDoc(collection(db, 'users', uid, 'transactions'), {
-          ...fields,
-          createdAt: serverTimestamp(),
-        })
+        await workflow.execute(uid, { kind: 'create', fields })
         form.reset()
-        setNotice('거래를 저장했습니다.')
       }
 
       setMonth(date.slice(0, 7))
@@ -154,9 +125,8 @@ export default function TransactionPanel({ uid }: { uid: string }) {
     setDeletingId(transaction.id)
 
     try {
-      await deleteDoc(doc(db, 'users', uid, 'transactions', transaction.id))
+      await workflow.execute(uid, { kind: 'remove', id: transaction.id })
       if (editing?.id === transaction.id) setEditing(null)
-      setNotice('거래를 삭제했습니다.')
     } catch (error) {
       setSaveError(
         firestoreMessage(error, '거래를 삭제하지 못했습니다. 다시 시도해 주세요.'),
@@ -166,8 +136,9 @@ export default function TransactionPanel({ uid }: { uid: string }) {
     }
   }
 
+  const monthSpecification = transactionInMonth(month)
   const monthlyTransactions = transactions.filter(
-    (transaction) => transaction.date.slice(0, 7) === month,
+    (transaction) => monthSpecification.isSatisfiedBy(transaction),
   )
 
   const totals = monthlyTransactions.reduce(
