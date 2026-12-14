@@ -1,0 +1,30 @@
+name: 빌드 및 핵심 테스트
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: 예산 테스트 및 앱 빌드
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 저장소 가져오기
+        uses: actions/checkout@v4
+
+      - name: Node.js 설정
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: 의존성 설치
+        run: npm ci
+
+      - name: 핵심 예산 테스트
+        run: node --test tests/budgetPolicies.test.mjs
+
+      - name: 앱 빌드
+        run: npm run build
