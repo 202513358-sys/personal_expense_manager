@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react'
 import type { SubmitEvent } from 'react'
 import { FirebaseError } from 'firebase/app'
 import { budgetRepository, isInvalidBudgetDocument } from './budgetRepository'
+import { describeBudget, isValidBudgetAmount, withBudgetValidation } from './budgetPolicies'
+
+const validatedBudgetRepository = withBudgetValidation(budgetRepository)
 
 const won = new Intl.NumberFormat('ko-KR', {
   style: 'currency',
@@ -71,7 +74,7 @@ export default function MonthlySummary({
     const raw = String(values.get('budget') ?? '').trim()
     const amount = Number(raw)
 
-    if (!/^[0-9]+$/.test(raw) || !Number.isSafeInteger(amount) || amount < 0) {
+    if (!/^[0-9]+$/.test(raw) || !isValidBudgetAmount(amount)) {
       setSaveError('예산은 0 이상의 원 단위 정수로 입력해 주세요. 예: 20000')
       return
     }
@@ -79,7 +82,7 @@ export default function MonthlySummary({
     setSaving(true)
 
     try {
-      await budgetRepository.save(uid, month, { amount })
+      await validatedBudgetRepository.save(uid, month, { amount })
       setBudget(amount)
       setDraft(null)
       setNotice('월 예산을 저장했습니다.')
@@ -94,7 +97,6 @@ export default function MonthlySummary({
     }
   }
 
-  const remaining = budget === null ? null : budget - expense
   const budgetUnavailable = loading || Boolean(loadError)
   const budgetFormDisabled = budgetUnavailable || saving
 
@@ -117,11 +119,7 @@ export default function MonthlySummary({
         <dd>
           {!totalsReady || budgetUnavailable
             ? '—'
-            : remaining === null
-              ? '예산 미설정'
-              : remaining < 0
-                ? `${won.format(-remaining)} 초과`
-                : won.format(remaining)}
+            : describeBudget(budget, expense, (amount) => won.format(amount))}
         </dd>
       </dl>
 
