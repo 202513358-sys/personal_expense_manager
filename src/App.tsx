@@ -7,6 +7,7 @@ import {
 } from 'firebase/auth'
 import type { User } from 'firebase/auth'
 import { auth } from './firebase'
+import TransactionPanel from './TransactionPanel'
 
 const labels = ['이번 달 수입', '이번 달 지출', '이번 달 잔액', '남은 예산']
 
@@ -109,10 +110,7 @@ export default function App() {
             </dl>
           </section>
 
-          <section>
-            <h2>거래 내역</h2>
-            <p>아직 거래 데이터가 연결되지 않았습니다.</p>
-          </section>
+          <TransactionPanel key={user.uid} uid={user.uid} />
         </>
       )}
     </main>
