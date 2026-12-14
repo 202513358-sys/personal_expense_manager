@@ -1,0 +1,194 @@
+import { useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
+import { FirebaseError } from 'firebase/app'
+import {
+  addDoc,
+  collection,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+} from 'firebase/firestore'
+import { db } from './firebase'
+
+type Transaction = {
+  id: string
+  type: 'income' | 'expense'
+  amount: number
+  date: string
+  category: string
+  memo: string
+}
+
+const won = new Intl.NumberFormat('ko-KR', {
+  style: 'currency',
+  currency: 'KRW',
+})
+
+function localToday() {
+  const now = new Date()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${now.getFullYear()}-${month}-${day}`
+}
+
+function firestoreMessage(error: unknown, fallback: string) {
+  if (error instanceof FirebaseError && error.code === 'permission-denied') {
+    return '거래 접근 권한이 없습니다. 로그인 상태와 Firestore 규칙 게시 여부를 확인해 주세요.'
+  }
+  return fallback
+}
+
+export default function TransactionPanel({ uid }: { uid: string }) {
+  const [transactions, setTransactions] = useState<Transaction[]>([])
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [loadError, setLoadError] = useState('')
+  const [saveError, setSaveError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  useEffect(() => {
+    const transactionsRef = collection(db, 'users', uid, 'transactions')
+    const transactionsQuery = query(transactionsRef, orderBy('date', 'desc'))
+
+    return onSnapshot(
+      transactionsQuery,
+      (snapshot) => {
+        setTransactions(
+          snapshot.docs.map((document) => {
+            const data = document.data() as Omit<Transaction, 'id'>
+            return { ...data, id: document.id }
+          }),
+        )
+        setLoadError('')
+        setLoading(false)
+      },
+      (error) => {
+        setLoadError(
+          firestoreMessage(error, '거래 목록을 불러오지 못했습니다. 새로고침해 주세요.'),
+        )
+        setLoading(false)
+      },
+    )
+  }, [uid])
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (saving) return
+
+    const form = event.currentTarget
+    const values = new FormData(form)
+    const type = values.get('type')
+    const rawAmount = String(values.get('amount') ?? '').trim()
+    const amount = Number(rawAmount)
+    const date = String(values.get('date') ?? '')
+    const category = String(values.get('category') ?? '').trim()
+    const memo = String(values.get('memo') ?? '').trim()
+
+    setNotice('')
+    setSaveError('')
+
+    if (!/^[0-9]+$/.test(rawAmount) || !Number.isSafeInteger(amount) || amount <= 0) {
+      setSaveError('금액은 0보다 큰 원 단위 정수로 입력해 주세요. 예: 4500')
+      return
+    }
+
+    if ((type !== 'income' && type !== 'expense') || !date || !category) {
+      setSaveError('거래 유형, 날짜, 카테고리를 모두 입력해 주세요.')
+      return
+    }
+
+    setSaving(true)
+    try {
+      await addDoc(collection(db, 'users', uid, 'transactions'), {
+        type,
+        amount,
+        date,
+        category,
+        memo,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+      form.reset()
+      setNotice('거래를 저장했습니다.')
+    } catch (error) {
+      setSaveError(
+        firestoreMessage(error, '거래를 저장하지 못했습니다. 연결을 확인하고 다시 시도해 주세요.'),
+      )
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <>
+      <section aria-labelledby="transaction-form-title">
+        <h2 id="transaction-form-title">거래 등록</h2>
+
+        <form onSubmit={handleSubmit}>
+          <fieldset disabled={saving}>
+            <legend>거래 정보</legend>
+
+            <p>
+              <label htmlFor="transaction-type">거래 유형</label><br />
+              <select id="transaction-type" name="type" defaultValue="expense">
+                <option value="expense">지출</option>
+                <option value="income">수입</option>
+              </select>
+            </p>
+
+            <p>
+              <label htmlFor="transaction-amount">금액(원)</label><br />
+              <input id="transaction-amount" name="amount"
+                inputMode="numeric" placeholder="예: 4500" required />
+            </p>
+
+            <p>
+              <label htmlFor="transaction-date">날짜</label><br />
+              <input id="transaction-date" name="date" type="date"
+                defaultValue={localToday()} required />
+            </p>
+
+            <p>
+              <label htmlFor="transaction-category">카테고리</label><br />
+              <input id="transaction-category" name="category"
+                placeholder="예: 식비" maxLength={30} required />
+            </p>
+
+            <p>
+              <label htmlFor="transaction-memo">메모(선택)</label><br />
+              <input id="transaction-memo" name="memo"
+                placeholder="예: 카페" maxLength={100} />
+            </p>
+
+            <button type="submit">{saving ? '저장 중…' : '거래 저장'}</button>
+          </fieldset>
+        </form>
+
+        {saveError && <p role="alert">{saveError}</p>}
+        {notice && <p role="status">{notice}</p>}
+      </section>
+
+      <section aria-labelledby="transaction-list-title">
+        <h2 id="transaction-list-title">거래 내역</h2>
+        {loading ? (
+          <p role="status">거래를 불러오는 중입니다.</p>
+        ) : loadError ? (
+          <p role="alert">{loadError}</p>
+        ) : transactions.length === 0 ? (
+          <p>아직 등록한 거래가 없습니다.</p>
+        ) : (
+          <ul>
+            {transactions.map((transaction) => (
+              <li key={transaction.id}>
+                {transaction.date} · {transaction.type === 'income' ? '수입' : '지출'}
+                {' · '}{transaction.category}{' · '}{won.format(transaction.amount)}
+                {transaction.memo && ` · ${transaction.memo}`}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
+  )
+}
