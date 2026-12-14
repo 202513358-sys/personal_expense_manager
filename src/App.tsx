@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { SubmitEvent } from 'react'
 import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
@@ -8,8 +8,6 @@ import {
 import type { User } from 'firebase/auth'
 import { auth } from './firebase'
 import TransactionPanel from './TransactionPanel'
-
-const labels = ['이번 달 수입', '이번 달 지출', '이번 달 잔액', '남은 예산']
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null)
@@ -24,7 +22,7 @@ export default function App() {
     })
   }, [])
 
-  async function handleLogin(event: FormEvent<HTMLFormElement>) {
+  async function handleLogin(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy) return
 
@@ -35,6 +33,7 @@ export default function App() {
 
     setError('')
     setBusy(true)
+
     try {
       await signInWithEmailAndPassword(auth, email, password)
       form.reset()
@@ -50,6 +49,7 @@ export default function App() {
 
     setError('')
     setBusy(true)
+
     try {
       await signOut(auth)
     } catch {
@@ -75,17 +75,30 @@ export default function App() {
         <section>
           <h2>로그인</h2>
           <p>등록된 이메일과 비밀번호를 입력하세요.</p>
+
           <form onSubmit={handleLogin}>
             <p>
               <label htmlFor="email">이메일</label><br />
-              <input id="email" name="email" type="email"
-                autoComplete="username" required />
+              <input
+                id="email"
+                name="email"
+                type="email"
+                autoComplete="username"
+                required
+              />
             </p>
+
             <p>
               <label htmlFor="password">비밀번호</label><br />
-              <input id="password" name="password" type="password"
-                autoComplete="current-password" required />
+              <input
+                id="password"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                required
+              />
             </p>
+
             <button type="submit" disabled={busy}>
               {busy ? '로그인 중…' : '로그인'}
             </button>
@@ -94,21 +107,10 @@ export default function App() {
       ) : (
         <>
           <p>{user.email} 계정으로 로그인했습니다.</p>
+
           <button type="button" onClick={handleLogout} disabled={busy}>
             {busy ? '로그아웃 중…' : '로그아웃'}
           </button>
-
-          <section>
-            <h2>월별 요약</h2>
-            <dl>
-              {labels.map((label) => (
-                <div key={label}>
-                  <dt>{label}</dt>
-                  <dd>—</dd>
-                </div>
-              ))}
-            </dl>
-          </section>
 
           <TransactionPanel key={user.uid} uid={user.uid} />
         </>
